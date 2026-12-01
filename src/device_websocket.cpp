@@ -54,6 +54,62 @@ bool activeScheduleScan = false;
 uint16_t candidateTagSubjectId = 0;
 String candidateRfidTag;
 
+void appendJsonEscaped(String& target, const String& value) {
+  for (size_t i = 0; i < value.length(); ++i) {
+    const char c = value[i];
+    switch (c) {
+      case '"': target += "\\\""; break;
+      case '\\': target += "\\\\"; break;
+      case '\n': target += "\\n"; break;
+      case '\r': target += "\\r"; break;
+      case '\t': target += "\\t"; break;
+      default:
+        if (static_cast<uint8_t>(c) < 0x20) {
+          char escaped[7];
+          snprintf(escaped, sizeof(escaped), "\\u%04x",
+                   static_cast<unsigned int>(static_cast<uint8_t>(c)));
+          target += escaped;
+        } else {
+          target += c;
+        }
+    }
+  }
+}
+
+bool readJsonHex4(const String& message, int index, uint32_t& value) {
+  if (index + 4 > static_cast<int>(message.length())) return false;
+
+  uint32_t parsed = 0;
+  for (int i = 0; i < 4; ++i) {
+    const char c = message[index + i];
+    parsed <<= 4;
+    if (c >= '0' && c <= '9') parsed |= static_cast<uint32_t>(c - '0');
+    else if (c >= 'a' && c <= 'f') parsed |= static_cast<uint32_t>(c - 'a' + 10);
+    else if (c >= 'A' && c <= 'F') parsed |= static_cast<uint32_t>(c - 'A' + 10);
+    else return false;
+  }
+  value = parsed;
+  return true;
+}
+
+void appendUtf8(String& target, uint32_t codePoint) {
+  if (codePoint < 0x80) {
+    target += static_cast<char>(codePoint);
+  } else if (codePoint < 0x800) {
+    target += static_cast<char>(0xC0 | (codePoint >> 6));
+    target += static_cast<char>(0x80 | (codePoint & 0x3F));
+  } else if (codePoint < 0x10000) {
+    target += static_cast<char>(0xE0 | (codePoint >> 12));
+    target += static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F));
+    target += static_cast<char>(0x80 | (codePoint & 0x3F));
+  } else {
+    target += static_cast<char>(0xF0 | (codePoint >> 18));
+    target += static_cast<char>(0x80 | ((codePoint >> 12) & 0x3F));
+    target += static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F));
+    target += static_cast<char>(0x80 | (codePoint & 0x3F));
+  }
+}
+
 String buildTagMappingsMessage() {
   const std::vector<RfidTagMapping> mappings = rfidMappingsList();
   String message = "{\"type\":\"tagMappings\",\"mappings\":[";
@@ -75,6 +131,15 @@ void sendDeviceClass(bool updated = false) {
   const String className = deviceSettingsClass();
   String message = "{\"type\":\"deviceClass\",\"className\":\"" + className +
       "\",\"updated\":" + String(updated ? "true" : "false") + "}";
+  webSocket.sendTXT(message);
+}
+
+void sendDeviceName(bool updated = false) {
+  String message = "{\"type\":\"deviceName\",\"name\":\"";
+  appendJsonEscaped(message, deviceSettingsName());
+  message += "\",\"updated\":";
+  message += updated ? "true" : "false";
+  message += "}";
   webSocket.sendTXT(message);
 }
 
@@ -109,12 +174,46 @@ bool readJsonString(const String& message, const char* key, String& value) {
   int valueIndex = colonIndex + 1;
   while (valueIndex < static_cast<int>(message.length()) && message[valueIndex] == ' ') ++valueIndex;
   if (valueIndex >= static_cast<int>(message.length()) || message[valueIndex] != '\"') return false;
-  const int valueStart = ++valueIndex;
-  while (valueIndex < static_cast<int>(message.length()) && message[valueIndex] != '\"') ++valueIndex;
-  if (valueIndex >= static_cast<int>(message.length())) return false;
+  ++valueIndex;
 
-  value = message.substring(valueStart, valueIndex);
-  return true;
+  String parsed;
+  while (valueIndex < static_cast<int>(message.length())) {
+    const char c = message[valueIndex];
+    if (c == '\"') {
+      value = parsed;
+      return true;
+    }
+    if (c != '\\') {
+      parsed += c;
+      ++valueIndex;
+      continue;
+    }
+
+    ++valueIndex;
+    if (valueIndex >= static_cast<int>(message.length())) return false;
+    const char escaped = message[valueIndex];
+    switch (escaped) {
+      case '\"': parsed += '\"'; break;
+      case '\\': parsed += '\\'; break;
+      case '/': parsed += '/'; break;
+      case 'b': parsed += '\b'; break;
+      case 'f': parsed += '\f'; break;
+      case 'n': parsed += '\n'; break;
+      case 'r': parsed += '\r'; break;
+      case 't': parsed += '\t'; break;
+      case 'u': {
+        uint32_t codePoint = 0;
+        if (!readJsonHex4(message, valueIndex + 1, codePoint)) return false;
+        appendUtf8(parsed, codePoint);
+        valueIndex += 4;
+        break;
+      }
+      default:
+        return false;
+    }
+    ++valueIndex;
+  }
+  return false;
 }
 
 void sendTagScanResult(const RfidTimedScanResult& result) {
@@ -171,6 +270,7 @@ void onWebSocketEvent(WStype_t eventType, uint8_t* payload, size_t length) {
       webSocket.sendTXT("{\"type\":\"deviceConnected\"}");
       sendTagMappings();
       sendDeviceClass();
+      sendDeviceName();
       Serial.println("[WS] RFID subject mappings sent to API.");
       break;
 
@@ -217,6 +317,20 @@ void onWebSocketEvent(WStype_t eventType, uint8_t* payload, size_t length) {
         }
         sendDeviceClass(true);
         Serial.printf("[WS] School class saved on device: %s\n", className.length() ? className.c_str() : "not set");
+      } else if (message.indexOf("\"type\":\"setDeviceName\"") >= 0) {
+        String name;
+        const bool parsed = readJsonString(message, "name", name);
+        name.trim();
+        if (!parsed || !deviceSettingsIsValidName(name)) {
+          webSocket.sendTXT("{\"type\":\"deviceNameUpdateFailed\",\"message\":\"Проверьте имя устройства: до 40 символов, без переносов строк.\"}");
+          break;
+        }
+        if (!deviceSettingsSetName(name)) {
+          webSocket.sendTXT("{\"type\":\"deviceNameUpdateFailed\",\"message\":\"Не удалось сохранить имя в памяти устройства.\"}");
+          break;
+        }
+        sendDeviceName(true);
+        Serial.printf("[WS] Device name saved: %s\n", name.length() ? name.c_str() : "not set");
       } else if (message.indexOf("\"type\":\"deleteTagMapping\"") >= 0) {
         uint16_t subjectId = 0;
         if (!readSubjectId(message, subjectId)) {
