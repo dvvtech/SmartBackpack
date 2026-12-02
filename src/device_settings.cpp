@@ -6,7 +6,11 @@ namespace {
 constexpr char DEVICE_SETTINGS_NAMESPACE[] = "device-settings";
 constexpr char DEVICE_CLASS_KEY[] = "school-class";
 constexpr char DEVICE_NAME_KEY[] = "device-name";
+constexpr char SCAN_DURATION_KEY[] = "scan-duration";
 constexpr size_t DEVICE_NAME_MAX_LENGTH = 120;  // bytes; fits 40 Cyrillic characters
+constexpr uint8_t DEFAULT_SCAN_DURATION_SECONDS = 5;
+constexpr uint8_t MIN_SCAN_DURATION_SECONDS = 3;
+constexpr uint8_t MAX_SCAN_DURATION_SECONDS = 20;
 }
 
 bool deviceSettingsIsValidClass(const String& className) {
@@ -60,6 +64,33 @@ bool deviceSettingsSetName(const String& name) {
   const bool saved = name.length() == 0
       ? (preferences.remove(DEVICE_NAME_KEY) || !preferences.isKey(DEVICE_NAME_KEY))
       : preferences.putString(DEVICE_NAME_KEY, name) != 0;
+  preferences.end();
+  return saved;
+}
+
+bool deviceSettingsIsValidScanDuration(uint8_t seconds) {
+  return seconds >= MIN_SCAN_DURATION_SECONDS && seconds <= MAX_SCAN_DURATION_SECONDS;
+}
+
+uint8_t deviceSettingsScanDurationSeconds() {
+  Preferences preferences;
+  if (!preferences.begin(DEVICE_SETTINGS_NAMESPACE, true)) {
+    return DEFAULT_SCAN_DURATION_SECONDS;
+  }
+  const int seconds = preferences.getInt(SCAN_DURATION_KEY, DEFAULT_SCAN_DURATION_SECONDS);
+  preferences.end();
+  if (seconds < MIN_SCAN_DURATION_SECONDS || seconds > MAX_SCAN_DURATION_SECONDS) {
+    return DEFAULT_SCAN_DURATION_SECONDS;
+  }
+  return static_cast<uint8_t>(seconds);
+}
+
+bool deviceSettingsSetScanDurationSeconds(uint8_t seconds) {
+  if (!deviceSettingsIsValidScanDuration(seconds)) return false;
+
+  Preferences preferences;
+  if (!preferences.begin(DEVICE_SETTINGS_NAMESPACE, false)) return false;
+  const bool saved = preferences.putInt(SCAN_DURATION_KEY, seconds) != 0;
   preferences.end();
   return saved;
 }

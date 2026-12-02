@@ -143,6 +143,13 @@ void sendDeviceName(bool updated = false) {
   webSocket.sendTXT(message);
 }
 
+void sendScanDuration(bool updated = false) {
+  String message = "{\"type\":\"scanDuration\",\"seconds\":" +
+      String(static_cast<unsigned int>(deviceSettingsScanDurationSeconds())) +
+      ",\"updated\":" + String(updated ? "true" : "false") + "}";
+  webSocket.sendTXT(message);
+}
+
 bool readSubjectId(const String& message, uint16_t& subjectId) {
   const int keyIndex = message.indexOf("\"subjectId\"");
   if (keyIndex < 0) return false;
@@ -161,6 +168,27 @@ bool readSubjectId(const String& message, uint16_t& subjectId) {
   }
   if (parsed == 0) return false;
   subjectId = static_cast<uint16_t>(parsed);
+  return true;
+}
+
+bool readJsonUInt(const String& message, const char* key, uint32_t& value) {
+  const String keyToken = String("\"") + key + "\"";
+  const int keyIndex = message.indexOf(keyToken);
+  if (keyIndex < 0) return false;
+  const int colonIndex = message.indexOf(':', keyIndex + keyToken.length());
+  if (colonIndex < 0) return false;
+
+  int valueIndex = colonIndex + 1;
+  while (valueIndex < static_cast<int>(message.length()) && message[valueIndex] == ' ') ++valueIndex;
+  if (valueIndex >= static_cast<int>(message.length()) || !isDigit(message[valueIndex])) return false;
+
+  unsigned long parsed = 0;
+  while (valueIndex < static_cast<int>(message.length()) && isDigit(message[valueIndex])) {
+    parsed = parsed * 10 + static_cast<unsigned long>(message[valueIndex] - '0');
+    if (parsed > 100000UL) return false;
+    ++valueIndex;
+  }
+  value = static_cast<uint32_t>(parsed);
   return true;
 }
 
@@ -244,7 +272,7 @@ void sendScheduleScanResult(const RfidTimedScanResult& result) {
   }
   response += "]}";
   webSocket.sendTXT(response);
-  Serial.printf("[WS] 5-second schedule scan finished; unique tags=%u\n",
+  Serial.printf("[WS] Schedule scan finished; unique tags=%u\n",
                 static_cast<unsigned>(result.tags.size()));
 }
 
@@ -252,7 +280,7 @@ void sendNewTags() {
   const std::vector<String> tags = rfidScannerTakeNewTags();
   for (const String& tag : tags) {
     if (activeScheduleScan) {
-      // Отправляем каждую новую метку сразу, не дожидаясь конца 5-секундного скана.
+      // Отправляем каждую новую метку сразу, не дожидаясь конца скана.
       webSocket.sendTXT("{\"type\":\"scheduleScanTag\",\"rfidTag\":\"" + tag + "\"}");
       Serial.printf("[WS] Live schedule tag: %s\n", tag.c_str());
     } else if (activeTagScanSubjectId != 0) {
@@ -271,7 +299,8 @@ void onWebSocketEvent(WStype_t eventType, uint8_t* payload, size_t length) {
       sendTagMappings();
       sendDeviceClass();
       sendDeviceName();
-      Serial.println("[WS] RFID subject mappings sent to API.");
+      sendScanDuration();
+      Serial.println("[WS] RFID subject mappings and device settings sent to API.");
       break;
 
     case WStype_DISCONNECTED:
@@ -289,13 +318,16 @@ void onWebSocketEvent(WStype_t eventType, uint8_t* payload, size_t length) {
         Serial.printf("[WS] Scan request received: %s\n", message.c_str());
         webSocket.sendTXT("{\"type\":\"scanReceived\"}");
       } else if (message.indexOf("\"type\":\"scanSchedule\"") >= 0) {
-        if (!rfidScannerStartTimedScan(5000)) {
+        const uint8_t scanDurationSeconds = deviceSettingsScanDurationSeconds();
+        const uint32_t scanDurationMs = static_cast<uint32_t>(scanDurationSeconds) * 1000UL;
+        if (!rfidScannerStartTimedScan(scanDurationMs)) {
           webSocket.sendTXT("{\"type\":\"scheduleScanResult\",\"success\":false,\"message\":\"Сканирование уже выполняется.\"}");
           break;
         }
         activeScheduleScan = true;
         activeTagScanSubjectId = 0;
-        Serial.println("[WS] Starting a 5-second RFID scan for the schedule.");
+        Serial.printf("[WS] Starting a %u-second RFID scan for the schedule.\n",
+                      static_cast<unsigned>(scanDurationSeconds));
       } else if (message.indexOf("\"type\":\"resetWifi\"") >= 0) {
         if (!wifiProvisioningClearSavedCredentials()) {
           webSocket.sendTXT("{\"type\":\"wifiResetFailed\",\"message\":\"Не удалось удалить сохранённые данные Wi-Fi.\"}");
@@ -331,6 +363,21 @@ void onWebSocketEvent(WStype_t eventType, uint8_t* payload, size_t length) {
         }
         sendDeviceName(true);
         Serial.printf("[WS] Device name saved: %s\n", name.length() ? name.c_str() : "not set");
+      } else if (message.indexOf("\"type\":\"setScanDuration\"") >= 0) {
+        uint32_t seconds = 0;
+        if (!readJsonUInt(message, "seconds", seconds)
+            || seconds > 255
+            || !deviceSettingsIsValidScanDuration(static_cast<uint8_t>(seconds))) {
+          webSocket.sendTXT("{\"type\":\"scanDurationUpdateFailed\",\"message\":\"Выберите длительность сканирования от 3 до 20 секунд.\"}");
+          break;
+        }
+        if (!deviceSettingsSetScanDurationSeconds(static_cast<uint8_t>(seconds))) {
+          webSocket.sendTXT("{\"type\":\"scanDurationUpdateFailed\",\"message\":\"Не удалось сохранить длительность сканирования в памяти устройства.\"}");
+          break;
+        }
+        sendScanDuration(true);
+        Serial.printf("[WS] Scan duration saved on device: %lu s\n",
+                      static_cast<unsigned long>(seconds));
       } else if (message.indexOf("\"type\":\"deleteTagMapping\"") >= 0) {
         uint16_t subjectId = 0;
         if (!readSubjectId(message, subjectId)) {
