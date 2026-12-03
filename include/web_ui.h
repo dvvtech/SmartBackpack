@@ -157,10 +157,13 @@ const char SCANBOX_UI_STYLE[] = R"rawliteral(
     button,input{font:inherit}button{cursor:pointer}
     .shell{width:min(100% - 32px,480px);margin:0 auto}
     header{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
-    .brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;border-radius:8px}
+    .brand{display:flex;align-items:center;flex:none;min-width:0;line-height:0;color:inherit;text-decoration:none;border-radius:8px}
     .brand:hover{opacity:.85}
     .brand:focus-visible{outline:2px solid var(--blue);outline-offset:4px}
-    .brand-text{font-size:22px;font-weight:750;letter-spacing:-.035em}
+    .brand-logo{display:block;width:auto;height:40px}
+    .brand-logo-dark{display:none}
+    :root[data-theme="dark"] .brand-logo-light{display:none}
+    :root[data-theme="dark"] .brand-logo-dark{display:block}
     .header-actions{display:flex;align-items:center;gap:8px}
     main{padding:24px 0 48px}
     .card{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:26px;box-shadow:0 18px 50px var(--shadow-card)}
@@ -197,8 +200,9 @@ const char SCANBOX_UI_STYLE[] = R"rawliteral(
     .password-toggle svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     .password-toggle .slash{display:none}
     .password-toggle[aria-pressed="true"] .slash{display:block}
-    @media(max-width:520px){header{height:68px}main{padding-top:16px}.card{padding:20px;border-radius:20px}}
+    @media(max-width:520px){header{height:68px}main{padding-top:16px}.card{padding:20px;border-radius:20px}.brand-logo{height:34px}}
     @media(max-width:500px){.language-toggle{height:40px;min-width:48px;padding:0 8px;gap:4px;border-radius:10px}.language-toggle svg{width:16px;height:16px}.language-toggle .language-code{font-size:11px}}
+    @media(max-width:359px){.brand-logo{height:32px}}
   </style>
 )rawliteral";
 

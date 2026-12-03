@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <esp_system.h>
 #include "provisioning_page.h"
+#include "scanbox_logos.h"
 
 namespace {
 constexpr char WIFI_CONFIG_NAMESPACE[] = "wifi-config";
@@ -38,6 +39,20 @@ const char* httpMethodName(HTTPMethod method) {
   }
 }
 
+void sendLogo(const uint8_t* logo, size_t logoSize) {
+  provisioningServer.sendHeader("Cache-Control", "public, max-age=86400");
+  provisioningServer.send_P(200, "image/png", reinterpret_cast<PGM_P>(logo), logoSize);
+}
+
+void registerLogoServing() {
+  provisioningServer.on("/scanbox-logo.png", HTTP_GET, []() {
+    sendLogo(SCANBOX_LOGO_LIGHT, sizeof(SCANBOX_LOGO_LIGHT));
+  });
+  provisioningServer.on("/scanbox-logo-dark.png", HTTP_GET, []() {
+    sendLogo(SCANBOX_LOGO_DARK, sizeof(SCANBOX_LOGO_DARK));
+  });
+}
+
 String beginThemedPage(const String& title, const char* titleKey, const char* extraHead = nullptr) {
   String page;
   page.reserve(32768);
@@ -55,7 +70,7 @@ String beginThemedPage(const String& title, const char* titleKey, const char* ex
   if (extraHead != nullptr) {
     page += extraHead;
   }
-  page += "</head><body><div class=\"shell\"><header><a class=\"brand\" href=\"/\" aria-label=\"ScanBox\" title=\"На главную\" data-i18n-aria-label=\"brand.aria\" data-i18n-title=\"brand.title\"><span class=\"brand-text\">ScanBox</span></a><div class=\"header-actions\">";
+  page += "</head><body><div class=\"shell\"><header><a class=\"brand\" href=\"/\" aria-label=\"ScanBox\" title=\"На главную\" data-i18n-aria-label=\"brand.aria\" data-i18n-title=\"brand.title\"><img class=\"brand-logo brand-logo-light\" src=\"/scanbox-logo.png\" alt=\"\" width=\"174\" height=\"40\" aria-hidden=\"true\"><img class=\"brand-logo brand-logo-dark\" src=\"/scanbox-logo-dark.png\" alt=\"\" width=\"174\" height=\"40\" aria-hidden=\"true\"></a><div class=\"header-actions\">";
   page += SCANBOX_UI_HEADER_ACTIONS;
   page += "</div></header><main><section class=\"card\">";
   return page;
@@ -322,6 +337,7 @@ void startWiFiProvisioning() {
   provisioningServer.on("/scan", HTTP_GET, handleScanNetworks);
   provisioningServer.on("/save", HTTP_POST, handleSaveWiFi);
   provisioningServer.on("/favicon.ico", HTTP_GET, []() { provisioningServer.send(204); });
+  registerLogoServing();
   provisioningServer.onNotFound(handleNotFound);
   provisioningServer.begin();
   provisioningServerStarted = true;
@@ -344,6 +360,7 @@ void startPairingRecovery() {
   if (!provisioningServerStarted) {
     provisioningServer.on("/", HTTP_GET, handlePairingRecoveryRoot);
     provisioningServer.on("/favicon.ico", HTTP_GET, []() { provisioningServer.send(204); });
+    registerLogoServing();
     provisioningServer.onNotFound(handlePairingRecoveryRoot);
     provisioningServer.begin();
     provisioningServerStarted = true;
