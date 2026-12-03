@@ -1,6 +1,6 @@
 #pragma once
 
-#include "web_theme.h"
+#include "web_ui.h"
 
 const char PROVISIONING_PAGE_STYLE[] = R"rawliteral(
   <style>
@@ -37,27 +37,29 @@ const char PROVISIONING_PAGE_STYLE[] = R"rawliteral(
 )rawliteral";
 
 const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
-        <h1>Настройка Wi-Fi</h1>
-        <p class="intro">Выберите сеть из списка или введите имя вручную.</p>
-        <small class="wifi-note">Поддерживаются только сети Wi-Fi 2,4 ГГц.</small>
+        <h1 data-i18n="provisioning.heading">Настройка Wi-Fi</h1>
+        <p class="intro" data-i18n="provisioning.intro">Выберите сеть из списка или введите имя вручную.</p>
+        <small class="wifi-note" data-i18n="provisioning.wifiNote">Поддерживаются только сети Wi-Fi 2,4 ГГц.</small>
         <div class="scan-bar">
-          <span class="scan-status" id="scan-status" role="status">Ищем сети…</span>
-          <button class="scan-button" id="scan-button" type="button">Сканировать</button>
+          <span class="scan-status" id="scan-status" role="status" data-i18n="scan.initial">Ищем сети…</span>
+          <button class="scan-button" id="scan-button" type="button" data-i18n="scan.button">Сканировать</button>
         </div>
         <div class="network-list" id="network-list" hidden></div>
         <form id="wifi-form" method="post" action="/save">
-          <label class="field-label" for="ssid">Имя сети (SSID)</label>
-          <input class="field" id="ssid" name="ssid" maxlength="32" required autocomplete="off" placeholder="Выберите сеть или введите имя">
-          <label class="field-label" for="password">Пароль</label>
+          <label class="field-label" for="ssid" data-i18n="form.ssid">Имя сети (SSID)</label>
+          <input class="field" id="ssid" name="ssid" maxlength="32" required autocomplete="off" placeholder="Выберите сеть или введите имя" data-i18n-placeholder="form.ssidPlaceholder">
+          <label class="field-label" for="password" data-i18n="form.password">Пароль</label>
           <div class="password-field">
             <input class="field" id="password" name="password" type="password" maxlength="63" autocomplete="new-password">
-            <button class="password-toggle" type="button" aria-label="Показать пароль" aria-pressed="false">
+            <button class="password-toggle" type="button" aria-label="Показать пароль" title="Показать пароль" aria-pressed="false" data-i18n-aria-label="form.showPassword" data-i18n-title="form.showPassword">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle><path class="slash" d="M3 3l18 18"></path></svg>
             </button>
           </div>
-          <button id="submit-button" class="button button-primary submit-button" type="submit"><span class="spinner" aria-hidden="true"></span><span class="submit-label">Сохранить и подключиться</span></button>
+          <button id="submit-button" class="button button-primary submit-button" type="submit"><span class="spinner" aria-hidden="true"></span><span class="submit-label" data-i18n="form.submit">Сохранить и подключиться</span></button>
         </form>
   <script>
+    const i18n = window.scanboxI18n;
+    const t = (key, values) => i18n ? i18n.t(key, values) : key;
     const statusLabel = document.getElementById('scan-status');
     const scanButton = document.getElementById('scan-button');
     const networkList = document.getElementById('network-list');
@@ -66,30 +68,55 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
     const passwordToggle = document.querySelector('.password-toggle');
     const form = document.getElementById('wifi-form');
     const submitButton = document.getElementById('submit-button');
+    let lastNetworks = [];
+    let scanState = 'idle';
+    let scanning = false;
 
     function setStatus(text) {
       statusLabel.textContent = text;
     }
 
-    function countLabel(count) {
-      const mod100 = count % 100;
-      const mod10 = count % 10;
-      let word = 'сетей';
-      if (mod100 < 11 || mod100 > 14) {
-        if (mod10 === 1) {
-          word = 'сеть';
-        } else if (mod10 >= 2 && mod10 <= 4) {
-          word = 'сети';
+    function networkCountLabel(count) {
+      let key = 'scan.networkMany';
+      if (i18n && i18n.getLocale() === 'en') {
+        key = count === 1 ? 'scan.networkOne' : 'scan.networkMany';
+      } else {
+        const mod100 = count % 100;
+        const mod10 = count % 10;
+        if (mod100 < 11 || mod100 > 14) {
+          if (mod10 === 1) {
+            key = 'scan.networkOne';
+          } else if (mod10 >= 2 && mod10 <= 4) {
+            key = 'scan.networkFew';
+          }
         }
       }
-      return count + ' ' + word;
+      return t(key, { count: count });
+    }
+
+    function setScanning(value) {
+      scanning = value;
+      scanButton.disabled = value;
+      scanButton.textContent = t(value ? 'scan.scanningButton' : 'scan.button');
+    }
+
+    function updatePasswordToggleLabel() {
+      const visible = passwordField.type === 'text';
+      const key = visible ? 'form.hidePassword' : 'form.showPassword';
+      passwordToggle.setAttribute('aria-label', t(key));
+      passwordToggle.title = t(key);
+    }
+
+    function updateSubmitLabel() {
+      const busy = submitButton.getAttribute('aria-busy') === 'true';
+      submitButton.querySelector('.submit-label').textContent = t(busy ? 'form.submitting' : 'form.submit');
     }
 
     function makeSignalBars(rssi) {
       const level = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
       const bars = document.createElement('span');
       bars.className = 'bars';
-      bars.title = 'Уровень сигнала: ' + rssi + ' дБм';
+      bars.title = t('scan.signal', { rssi: rssi });
       for (let i = 0; i < 4; i++) {
         const bar = document.createElement('i');
         if (i < level) {
@@ -110,15 +137,16 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
     function selectNetwork(ssid) {
       ssidField.value = ssid;
       updateSelection();
-      setStatus('Выбрана сеть: ' + ssid);
+      setStatus(t('scan.selected', { ssid: ssid }));
       passwordField.focus();
     }
 
     function renderNetworks(networks) {
+      lastNetworks = networks;
       networkList.innerHTML = '';
       if (!networks.length) {
         networkList.hidden = true;
-        setStatus('Сети не найдены. Попробуйте сканировать ещё раз.');
+        setStatus(t('scan.none'));
         return;
       }
       networks.forEach(function(network) {
@@ -139,7 +167,7 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
           const lock = document.createElement('span');
           lock.className = 'lock';
           lock.textContent = '🔒';
-          lock.title = 'Защищена паролем';
+          lock.title = t('scan.locked');
           meta.appendChild(lock);
         }
 
@@ -154,27 +182,50 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
       updateSelection();
       const selected = ssidField.value;
       if (selected && networks.some(function(network) { return network.ssid === selected; })) {
-        setStatus('Выбрана сеть: ' + selected);
+        setStatus(t('scan.selected', { ssid: selected }));
       } else {
-        setStatus('Найдено ' + countLabel(networks.length) + '. Выберите сеть из списка.');
+        setStatus(t('scan.found', { count: networkCountLabel(networks.length) }));
       }
     }
 
     async function scanNetworks() {
-      scanButton.disabled = true;
-      setStatus('Сканируем сети… это может занять несколько секунд.');
+      scanState = 'scanning';
+      setScanning(true);
+      setStatus(t('scan.scanning'));
       try {
         const response = await fetch('/scan', { cache: 'no-store' });
         if (!response.ok) {
           throw new Error('HTTP ' + response.status);
         }
         const data = await response.json();
-        renderNetworks(Array.isArray(data.networks) ? data.networks : []);
+        const networks = Array.isArray(data.networks) ? data.networks : [];
+        scanState = 'done';
+        renderNetworks(networks);
       } catch (error) {
+        scanState = 'error';
         networkList.hidden = true;
-        setStatus('Не удалось получить список сетей. Попробуйте ещё раз.');
+        setStatus(t('scan.error'));
       } finally {
-        scanButton.disabled = false;
+        setScanning(false);
+      }
+    }
+
+    function updateDynamicTexts() {
+      updatePasswordToggleLabel();
+      updateSubmitLabel();
+      setScanning(scanning);
+      if (scanState === 'scanning') {
+        setStatus(t('scan.scanning'));
+      } else if (scanState === 'error') {
+        setStatus(t('scan.error'));
+      } else if (scanState === 'done') {
+        if (lastNetworks.length) {
+          renderNetworks(lastNetworks);
+        } else {
+          setStatus(t('scan.none'));
+        }
+      } else {
+        setStatus(t('scan.initial'));
       }
     }
 
@@ -182,14 +233,16 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
       const visible = passwordField.type === 'password';
       passwordField.type = visible ? 'text' : 'password';
       passwordToggle.setAttribute('aria-pressed', visible ? 'true' : 'false');
-      passwordToggle.setAttribute('aria-label', visible ? 'Скрыть пароль' : 'Показать пароль');
+      updatePasswordToggleLabel();
     });
 
     form.addEventListener('submit', function() {
       submitButton.disabled = true;
       submitButton.setAttribute('aria-busy', 'true');
-      submitButton.querySelector('.submit-label').textContent = 'Подключаемся...';
+      updateSubmitLabel();
     });
+
+    document.addEventListener('scanbox:localechange', updateDynamicTexts);
 
     ssidField.addEventListener('input', updateSelection);
     scanButton.addEventListener('click', scanNetworks);

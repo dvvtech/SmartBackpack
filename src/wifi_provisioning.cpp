@@ -38,19 +38,25 @@ const char* httpMethodName(HTTPMethod method) {
   }
 }
 
-String beginThemedPage(const String& title, const char* extraHead = nullptr) {
+String beginThemedPage(const String& title, const char* titleKey, const char* extraHead = nullptr) {
   String page;
-  page.reserve(20480);
-  page += "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>";
+  page.reserve(32768);
+  page += "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title";
+  if (titleKey != nullptr) {
+    page += " data-i18n=\"";
+    page += titleKey;
+    page += "\"";
+  }
+  page += ">";
   page += title;
   page += "</title>";
-  page += SCANBOX_THEME_META_AND_INIT;
-  page += SCANBOX_THEME_STYLE;
+  page += SCANBOX_UI_META_AND_INIT;
+  page += SCANBOX_UI_STYLE;
   if (extraHead != nullptr) {
     page += extraHead;
   }
-  page += "</head><body><div class=\"shell\"><header><a class=\"brand\" href=\"/\" aria-label=\"ScanBox\"><span class=\"brand-text\">ScanBox</span></a><div class=\"header-actions\">";
-  page += SCANBOX_THEME_TOGGLE;
+  page += "</head><body><div class=\"shell\"><header><a class=\"brand\" href=\"/\" aria-label=\"ScanBox\" title=\"На главную\" data-i18n-aria-label=\"brand.aria\" data-i18n-title=\"brand.title\"><span class=\"brand-text\">ScanBox</span></a><div class=\"header-actions\">";
+  page += SCANBOX_UI_HEADER_ACTIONS;
   page += "</div></header><main><section class=\"card\">";
   return page;
 }
@@ -58,7 +64,7 @@ String beginThemedPage(const String& title, const char* extraHead = nullptr) {
 String endThemedPage() {
   String page;
   page += "</section></main></div>";
-  page += SCANBOX_THEME_SCRIPT;
+  page += SCANBOX_UI_SCRIPT;
   page += "</body></html>";
   return page;
 }
@@ -66,7 +72,7 @@ String endThemedPage() {
 void handleProvisioningRoot() {
   Serial.printf("[HTTP] %s %s -> provisioning page\n",
                 httpMethodName(provisioningServer.method()), provisioningServer.uri().c_str());
-  String page = beginThemedPage("Настройка SmartBackpack", PROVISIONING_PAGE_STYLE);
+  String page = beginThemedPage("Настройка SmartBackpack", "provisioning.title", PROVISIONING_PAGE_STYLE);
   page += PROVISIONING_PAGE_BODY;
   page += endThemedPage();
   provisioningServer.send(200, "text/html; charset=utf-8", page);
@@ -87,14 +93,14 @@ void handlePairingRecoveryRoot() {
   const String pairingToken = wifiProvisioningPairingToken();
   const String scanboxLink = "https://scanbox.tech/?mac=" + macAddress + "#token=" + pairingToken;
 
-  String page = beginThemedPage("Восстановление ScanBox");
-  page += "<h1>Данные ScanBox</h1><p>MAC-адрес: <code>";
+  String page = beginThemedPage("Восстановление ScanBox", "recovery.title");
+  page += "<h1 data-i18n=\"recovery.heading\">Данные ScanBox</h1><p><span data-i18n=\"recovery.mac\">MAC-адрес:</span> <code>";
   page += WiFi.macAddress();
-  page += "</code></p><p>Код сопряжения: <strong>";
+  page += "</code></p><p><span data-i18n=\"recovery.token\">Код сопряжения:</span> <strong>";
   page += pairingToken;
-  page += "</strong></p><p>Переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем откройте ссылку:</p><p><a class=\"button button-primary\" href=\"";
+  page += "</strong></p><p data-i18n=\"recovery.instructions\">Переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем откройте ссылку:</p><p><a class=\"button button-primary\" data-i18n=\"recovery.open\" href=\"";
   page += scanboxLink;
-  page += "\">Открыть ScanBox и восстановить профиль</a></p><p class=\"hint\">Эта точка настройки автоматически отключится через 10 минут.</p>";
+  page += "\">Открыть ScanBox и восстановить профиль</a></p><p class=\"hint\" data-i18n=\"recovery.hint\">Эта точка настройки автоматически отключится через 10 минут.</p>";
   page += endThemedPage();
   provisioningServer.send(200, "text/html; charset=utf-8", page);
 }
@@ -234,8 +240,8 @@ void handleSaveWiFi() {
 
   if (!connectToWiFi(ssid, password)) {
     WiFi.disconnect(false);
-    String page = beginThemedPage("Ошибка подключения");
-    page += "<h1>Не удалось подключиться к Wi-Fi</h1><p>Проверьте имя сети и пароль и попробуйте снова.</p><p><a class=\"button button-primary\" href=\"/\">Вернуться к настройке</a></p>";
+    String page = beginThemedPage("Ошибка подключения", "error.title");
+    page += "<h1 data-i18n=\"error.heading\">Не удалось подключиться к Wi-Fi</h1><p data-i18n=\"error.text\">Проверьте имя сети и пароль и попробуйте снова.</p><p><a class=\"button button-primary\" data-i18n=\"error.back\" href=\"/\">Вернуться к настройке</a></p>";
     page += endThemedPage();
     provisioningServer.send(200, "text/html; charset=utf-8", page);
     return;
@@ -259,12 +265,12 @@ void handleSaveWiFi() {
   const String setupLink = redirectUrl + "#token=" + pairingToken;
   Serial.printf("[HTTP] Showing manual ScanBox link: %s\n", redirectUrl.c_str());
 
-  String successPage = beginThemedPage("Wi-Fi подключен");
-  successPage += "<h1>Wi-Fi подключен</h1><p>Устройство подключилось к сети. Теперь вручную переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем вернитесь на эту страницу и нажмите ссылку:</p><p>Код сопряжения: <strong>";
+  String successPage = beginThemedPage("Wi-Fi подключен", "success.title");
+  successPage += "<h1 data-i18n=\"success.heading\">Wi-Fi подключен</h1><p data-i18n=\"success.text\">Устройство подключилось к сети. Теперь вручную переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем вернитесь на эту страницу и нажмите ссылку:</p><p><span data-i18n=\"success.token\">Код сопряжения:</span> <strong>";
   successPage += pairingToken;
-  successPage += "</strong></p><p><a class=\"button button-primary\" href=\"";
+  successPage += "</strong></p><p><a class=\"button button-primary\" data-i18n=\"success.open\" href=\"";
   successPage += setupLink;
-  successPage += "\">Открыть ScanBox</a></p><p class=\"hint\">Если страница закроется, откройте ссылку вручную:</p><code class=\"code-block\">";
+  successPage += "\">Открыть ScanBox</a></p><p class=\"hint\" data-i18n=\"success.manualHint\">Если страница закроется, откройте ссылку вручную:</p><code class=\"code-block\">";
   successPage += setupLink;
   successPage += "</code>";
   successPage += endThemedPage();
