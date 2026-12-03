@@ -54,7 +54,6 @@ const char SCANBOX_UI_META_AND_INIT[] = R"rawliteral(
           'success.text': 'Устройство подключилось к сети. Теперь вручную переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем вернитесь на эту страницу и нажмите ссылку:',
           'success.token': 'Код сопряжения:',
           'success.open': 'Открыть ScanBox',
-          'success.manualHint': 'Если страница закроется, откройте ссылку вручную:',
           'error.title': 'Ошибка подключения',
           'error.heading': 'Не удалось подключиться к Wi-Fi',
           'error.text': 'Проверьте имя сети и пароль и попробуйте снова.',
@@ -104,7 +103,6 @@ const char SCANBOX_UI_META_AND_INIT[] = R"rawliteral(
           'success.text': 'The device is connected to the network. Now manually switch your phone from ScanBox-Setup to a Wi-Fi network with internet access, then return to this page and open the link:',
           'success.token': 'Pairing code:',
           'success.open': 'Open ScanBox',
-          'success.manualHint': 'If the page closes, open the link manually:',
           'error.title': 'Connection error',
           'error.heading': 'Could not connect to Wi-Fi',
           'error.text': 'Check the network name and password and try again.',
@@ -171,7 +169,6 @@ const char SCANBOX_UI_STYLE[] = R"rawliteral(
     a{color:var(--blue)}
     strong{font-weight:700}
     code{font:600 13px ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--ink);background:var(--dialog-code-bg);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
-    .code-block{display:block;margin-top:8px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface-soft);font-weight:500;word-break:break-all}
     .hint{margin-top:24px;color:var(--muted);font-size:13px}
     .button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;padding:12px 18px;font-weight:650;text-decoration:none;transition:transform .15s,background .15s}
     .button:active{transform:scale(.98)}

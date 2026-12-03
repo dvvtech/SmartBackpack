@@ -263,16 +263,14 @@ void handleSaveWiFi() {
   macAddress.replace(":", "%3A");
   const String redirectUrl = "https://scanbox.tech/?mac=" + macAddress;
   const String setupLink = redirectUrl + "#token=" + pairingToken;
-  Serial.printf("[HTTP] Showing manual ScanBox link: %s\n", redirectUrl.c_str());
+  Serial.printf("[HTTP] Showing ScanBox link: %s\n", redirectUrl.c_str());
 
   String successPage = beginThemedPage("Wi-Fi подключен", "success.title");
   successPage += "<h1 data-i18n=\"success.heading\">Wi-Fi подключен</h1><p data-i18n=\"success.text\">Устройство подключилось к сети. Теперь вручную переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем вернитесь на эту страницу и нажмите ссылку:</p><p><span data-i18n=\"success.token\">Код сопряжения:</span> <strong>";
   successPage += pairingToken;
   successPage += "</strong></p><p><a class=\"button button-primary\" data-i18n=\"success.open\" href=\"";
   successPage += setupLink;
-  successPage += "\">Открыть ScanBox</a></p><p class=\"hint\" data-i18n=\"success.manualHint\">Если страница закроется, откройте ссылку вручную:</p><code class=\"code-block\">";
-  successPage += setupLink;
-  successPage += "</code>";
+  successPage += "\">Открыть ScanBox</a></p>";
   successPage += endThemedPage();
   provisioningServer.send(200, "text/html; charset=utf-8", successPage);
   Serial.println("[WiFi] Setup AP remains active for the phone to switch networks.");
