@@ -38,10 +38,38 @@ const char* httpMethodName(HTTPMethod method) {
   }
 }
 
+String beginThemedPage(const String& title, const char* extraHead = nullptr) {
+  String page;
+  page.reserve(20480);
+  page += "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>";
+  page += title;
+  page += "</title>";
+  page += SCANBOX_THEME_META_AND_INIT;
+  page += SCANBOX_THEME_STYLE;
+  if (extraHead != nullptr) {
+    page += extraHead;
+  }
+  page += "</head><body><div class=\"shell\"><header><a class=\"brand\" href=\"/\" aria-label=\"ScanBox\"><span class=\"brand-text\">ScanBox</span></a><div class=\"header-actions\">";
+  page += SCANBOX_THEME_TOGGLE;
+  page += "</div></header><main><section class=\"card\">";
+  return page;
+}
+
+String endThemedPage() {
+  String page;
+  page += "</section></main></div>";
+  page += SCANBOX_THEME_SCRIPT;
+  page += "</body></html>";
+  return page;
+}
+
 void handleProvisioningRoot() {
   Serial.printf("[HTTP] %s %s -> provisioning page\n",
                 httpMethodName(provisioningServer.method()), provisioningServer.uri().c_str());
-  provisioningServer.send(200, "text/html; charset=utf-8", PROVISIONING_PAGE);
+  String page = beginThemedPage("Настройка SmartBackpack", PROVISIONING_PAGE_STYLE);
+  page += PROVISIONING_PAGE_BODY;
+  page += endThemedPage();
+  provisioningServer.send(200, "text/html; charset=utf-8", page);
 }
 
 void handleNotFound() {
@@ -59,16 +87,15 @@ void handlePairingRecoveryRoot() {
   const String pairingToken = wifiProvisioningPairingToken();
   const String scanboxLink = "https://scanbox.tech/?mac=" + macAddress + "#token=" + pairingToken;
 
-  String page =
-      "<!doctype html><html lang=\"ru\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Восстановление ScanBox</title>"
-      "<style>body{font:16px system-ui,sans-serif;max-width:480px;margin:10vh auto;padding:0 20px;color:#17202a}a{display:inline-block;margin:12px 0;padding:12px 18px;border-radius:6px;background:#1769aa;color:white;text-decoration:none;word-break:break-all}code{word-break:break-all}</style>"
-      "<body><h1>Данные ScanBox</h1><p>MAC-адрес: <code>";
+  String page = beginThemedPage("Восстановление ScanBox");
+  page += "<h1>Данные ScanBox</h1><p>MAC-адрес: <code>";
   page += WiFi.macAddress();
   page += "</code></p><p>Код сопряжения: <strong>";
   page += pairingToken;
-  page += "</strong></p><p>Переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем откройте ссылку:</p><p><a href=\"";
+  page += "</strong></p><p>Переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем откройте ссылку:</p><p><a class=\"button button-primary\" href=\"";
   page += scanboxLink;
-  page += "\">Открыть ScanBox и восстановить профиль</a></p><p>Эта точка настройки автоматически отключится через 10 минут.</p></body></html>";
+  page += "\">Открыть ScanBox и восстановить профиль</a></p><p class=\"hint\">Эта точка настройки автоматически отключится через 10 минут.</p>";
+  page += endThemedPage();
   provisioningServer.send(200, "text/html; charset=utf-8", page);
 }
 
@@ -207,8 +234,10 @@ void handleSaveWiFi() {
 
   if (!connectToWiFi(ssid, password)) {
     WiFi.disconnect(false);
-    provisioningServer.send(200, "text/html; charset=utf-8",
-        "<!doctype html><html lang=\"ru\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Ошибка подключения</title><body><h1>Не удалось подключиться к Wi-Fi</h1><p>Проверьте имя сети и пароль и попробуйте снова.</p><p><a href=\"/\">Вернуться к настройке</a></p></body></html>");
+    String page = beginThemedPage("Ошибка подключения");
+    page += "<h1>Не удалось подключиться к Wi-Fi</h1><p>Проверьте имя сети и пароль и попробуйте снова.</p><p><a class=\"button button-primary\" href=\"/\">Вернуться к настройке</a></p>";
+    page += endThemedPage();
+    provisioningServer.send(200, "text/html; charset=utf-8", page);
     return;
   }
 
@@ -230,16 +259,15 @@ void handleSaveWiFi() {
   const String setupLink = redirectUrl + "#token=" + pairingToken;
   Serial.printf("[HTTP] Showing manual ScanBox link: %s\n", redirectUrl.c_str());
 
-  String successPage =
-      "<!doctype html><html lang=\"ru\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Wi-Fi подключен</title>"
-      "<style>body{font:16px system-ui,sans-serif;max-width:480px;margin:10vh auto;padding:0 20px;color:#17202a}a{display:inline-block;margin:12px 0;padding:12px 18px;border-radius:6px;background:#1769aa;color:white;text-decoration:none;word-break:break-all}code{word-break:break-all}</style>"
-      "<body><h1>Wi-Fi подключен</h1><p>Устройство подключилось к сети. Теперь вручную переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем вернитесь на эту страницу и нажмите ссылку:</p><p>Код сопряжения: <strong>";
+  String successPage = beginThemedPage("Wi-Fi подключен");
+  successPage += "<h1>Wi-Fi подключен</h1><p>Устройство подключилось к сети. Теперь вручную переключите телефон с ScanBox-Setup на Wi-Fi сеть с доступом в интернет, затем вернитесь на эту страницу и нажмите ссылку:</p><p>Код сопряжения: <strong>";
   successPage += pairingToken;
-  successPage += "</strong></p><p><a href=\"";
+  successPage += "</strong></p><p><a class=\"button button-primary\" href=\"";
   successPage += setupLink;
-  successPage += "\">Открыть ScanBox</a></p><p>Если страница закроется, откройте ссылку вручную:</p><code>";
+  successPage += "\">Открыть ScanBox</a></p><p class=\"hint\">Если страница закроется, откройте ссылку вручную:</p><code class=\"code-block\">";
   successPage += setupLink;
-  successPage += "</code></body></html>";
+  successPage += "</code>";
+  successPage += endThemedPage();
   provisioningServer.send(200, "text/html; charset=utf-8", successPage);
   Serial.println("[WiFi] Setup AP remains active for the phone to switch networks.");
 }
