@@ -17,8 +17,9 @@ const char PROVISIONING_PAGE_STYLE[] = R"rawliteral(
     .network-list[hidden]{display:none}
     .network-item{display:flex;align-items:center;gap:12px;width:100%;margin:0;padding:12px 14px;border:0;border-radius:0;border-bottom:1px solid var(--line);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
     .network-item:last-child{border-bottom:0}
-    .network-item:hover{background:var(--surface-muted)}
+    .network-item:not(:disabled):hover{background:var(--surface-muted)}
     .network-item:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+    .network-item:disabled{opacity:.6;cursor:not-allowed}
     .network-item[aria-pressed="true"]{background:var(--blue-tint);box-shadow:inset 3px 0 var(--blue)}
     .network-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .network-meta{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;white-space:nowrap}
@@ -28,6 +29,8 @@ const char PROVISIONING_PAGE_STYLE[] = R"rawliteral(
     .bars i.on{background:var(--blue)}
     .field-label{display:block;margin:18px 0 8px;font-weight:600}
     #ssid,#password{font-family:inherit;letter-spacing:0;font-weight:500}
+    .field[readonly]{opacity:.65;cursor:not-allowed}
+    .password-toggle:disabled{opacity:.5;cursor:not-allowed}
     .submit-button{width:100%;margin-top:22px}
     .submit-button:disabled{opacity:.75;cursor:wait}
     .spinner{display:none;width:16px;height:16px;border:2px solid var(--spinner-track);border-top-color:var(--spinner-head);border-radius:50%;animation:spin .7s linear infinite}
@@ -71,6 +74,7 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
     let lastNetworks = [];
     let scanState = 'idle';
     let scanning = false;
+    let formBusy = false;
 
     function setStatus(text) {
       statusLabel.textContent = text;
@@ -96,7 +100,7 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
 
     function setScanning(value) {
       scanning = value;
-      scanButton.disabled = value;
+      scanButton.disabled = value || formBusy;
       scanButton.textContent = t(value ? 'scan.scanningButton' : 'scan.button');
     }
 
@@ -110,6 +114,24 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
     function updateSubmitLabel() {
       const busy = submitButton.getAttribute('aria-busy') === 'true';
       submitButton.querySelector('.submit-label').textContent = t(busy ? 'form.submitting' : 'form.submit');
+    }
+
+    function setFormBusy(busy) {
+      formBusy = busy;
+      ssidField.readOnly = busy;
+      passwordField.readOnly = busy;
+      passwordToggle.disabled = busy;
+      scanButton.disabled = busy || scanning;
+      networkList.querySelectorAll('.network-item').forEach(function(item) {
+        item.disabled = busy;
+      });
+      submitButton.disabled = busy;
+      if (busy) {
+        submitButton.setAttribute('aria-busy', 'true');
+      } else {
+        submitButton.removeAttribute('aria-busy');
+      }
+      updateSubmitLabel();
     }
 
     function makeSignalBars(rssi) {
@@ -155,6 +177,7 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
         item.className = 'network-item';
         item.dataset.ssid = network.ssid;
         item.setAttribute('aria-pressed', 'false');
+        item.disabled = formBusy;
 
         const name = document.createElement('span');
         name.className = 'network-name';
@@ -237,9 +260,13 @@ const char PROVISIONING_PAGE_BODY[] = R"rawliteral(
     });
 
     form.addEventListener('submit', function() {
-      submitButton.disabled = true;
-      submitButton.setAttribute('aria-busy', 'true');
-      updateSubmitLabel();
+      setFormBusy(true);
+    });
+
+    window.addEventListener('pageshow', function(event) {
+      if (event.persisted) {
+        setFormBusy(false);
+      }
     });
 
     document.addEventListener('scanbox:localechange', updateDynamicTexts);
