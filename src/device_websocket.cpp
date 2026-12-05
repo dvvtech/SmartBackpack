@@ -4,15 +4,17 @@
 #include <WiFi.h>
 #include <WebSocketsClient.h>
 
-#include "rfid_mappings.h"
 #include "rfid_scanner.h"
-#include "device_settings.h"
 #include "wifi_provisioning.h"
 
 namespace {
 constexpr char API_HOST[] = "api.scanbox.tech";
 constexpr uint16_t API_PORT = 443;
 constexpr unsigned long RECONNECT_INTERVAL_MS = 5000;
+constexpr uint8_t DEFAULT_SCAN_DURATION_SECONDS = 5;
+constexpr uint8_t MIN_SCAN_DURATION_SECONDS = 3;
+constexpr uint8_t MAX_SCAN_DURATION_SECONDS = 20;
+constexpr uint32_t TAG_SCAN_DURATION_MS = 2000;
 
 const char ISRG_ROOT_X1_CA[] PROGMEM =
     "-----BEGIN CERTIFICATE-----\n"
@@ -51,198 +53,6 @@ WebSocketsClient webSocket;
 bool webSocketStarted = false;
 uint16_t activeTagScanSubjectId = 0;
 bool activeScheduleScan = false;
-uint16_t candidateTagSubjectId = 0;
-String candidateRfidTag;
-
-void appendJsonEscaped(String& target, const String& value) {
-  for (size_t i = 0; i < value.length(); ++i) {
-    const char c = value[i];
-    switch (c) {
-      case '"': target += "\\\""; break;
-      case '\\': target += "\\\\"; break;
-      case '\n': target += "\\n"; break;
-      case '\r': target += "\\r"; break;
-      case '\t': target += "\\t"; break;
-      default:
-        if (static_cast<uint8_t>(c) < 0x20) {
-          char escaped[7];
-          snprintf(escaped, sizeof(escaped), "\\u%04x",
-                   static_cast<unsigned int>(static_cast<uint8_t>(c)));
-          target += escaped;
-        } else {
-          target += c;
-        }
-    }
-  }
-}
-
-bool readJsonHex4(const String& message, int index, uint32_t& value) {
-  if (index + 4 > static_cast<int>(message.length())) return false;
-
-  uint32_t parsed = 0;
-  for (int i = 0; i < 4; ++i) {
-    const char c = message[index + i];
-    parsed <<= 4;
-    if (c >= '0' && c <= '9') parsed |= static_cast<uint32_t>(c - '0');
-    else if (c >= 'a' && c <= 'f') parsed |= static_cast<uint32_t>(c - 'a' + 10);
-    else if (c >= 'A' && c <= 'F') parsed |= static_cast<uint32_t>(c - 'A' + 10);
-    else return false;
-  }
-  value = parsed;
-  return true;
-}
-
-void appendUtf8(String& target, uint32_t codePoint) {
-  if (codePoint < 0x80) {
-    target += static_cast<char>(codePoint);
-  } else if (codePoint < 0x800) {
-    target += static_cast<char>(0xC0 | (codePoint >> 6));
-    target += static_cast<char>(0x80 | (codePoint & 0x3F));
-  } else if (codePoint < 0x10000) {
-    target += static_cast<char>(0xE0 | (codePoint >> 12));
-    target += static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F));
-    target += static_cast<char>(0x80 | (codePoint & 0x3F));
-  } else {
-    target += static_cast<char>(0xF0 | (codePoint >> 18));
-    target += static_cast<char>(0x80 | ((codePoint >> 12) & 0x3F));
-    target += static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F));
-    target += static_cast<char>(0x80 | (codePoint & 0x3F));
-  }
-}
-
-String buildTagMappingsMessage() {
-  const std::vector<RfidTagMapping> mappings = rfidMappingsList();
-  String message = "{\"type\":\"tagMappings\",\"mappings\":[";
-  for (size_t i = 0; i < mappings.size(); ++i) {
-    if (i != 0) message += ",";
-    message += "{\"subjectId\":" + String(mappings[i].subjectId) +
-        ",\"rfidTag\":\"" + mappings[i].rfidTag + "\"}";
-  }
-  message += "]}";
-  return message;
-}
-
-void sendTagMappings() {
-  String message = buildTagMappingsMessage();
-  webSocket.sendTXT(message);
-}
-
-void sendDeviceClass(bool updated = false) {
-  const String className = deviceSettingsClass();
-  String message = "{\"type\":\"deviceClass\",\"className\":\"" + className +
-      "\",\"updated\":" + String(updated ? "true" : "false") + "}";
-  webSocket.sendTXT(message);
-}
-
-void sendDeviceName(bool updated = false) {
-  String message = "{\"type\":\"deviceName\",\"name\":\"";
-  appendJsonEscaped(message, deviceSettingsName());
-  message += "\",\"updated\":";
-  message += updated ? "true" : "false";
-  message += "}";
-  webSocket.sendTXT(message);
-}
-
-void sendScanDuration(bool updated = false) {
-  String message = "{\"type\":\"scanDuration\",\"seconds\":" +
-      String(static_cast<unsigned int>(deviceSettingsScanDurationSeconds())) +
-      ",\"updated\":" + String(updated ? "true" : "false") + "}";
-  webSocket.sendTXT(message);
-}
-
-bool readSubjectId(const String& message, uint16_t& subjectId) {
-  const int keyIndex = message.indexOf("\"subjectId\"");
-  if (keyIndex < 0) return false;
-  const int colonIndex = message.indexOf(':', keyIndex);
-  if (colonIndex < 0) return false;
-
-  int valueIndex = colonIndex + 1;
-  while (valueIndex < static_cast<int>(message.length()) && message[valueIndex] == ' ') ++valueIndex;
-  if (valueIndex >= static_cast<int>(message.length()) || !isDigit(message[valueIndex])) return false;
-
-  unsigned long parsed = 0;
-  while (valueIndex < static_cast<int>(message.length()) && isDigit(message[valueIndex])) {
-    parsed = parsed * 10 + static_cast<unsigned long>(message[valueIndex] - '0');
-    if (parsed > 65535) return false;
-    ++valueIndex;
-  }
-  if (parsed == 0) return false;
-  subjectId = static_cast<uint16_t>(parsed);
-  return true;
-}
-
-bool readJsonUInt(const String& message, const char* key, uint32_t& value) {
-  const String keyToken = String("\"") + key + "\"";
-  const int keyIndex = message.indexOf(keyToken);
-  if (keyIndex < 0) return false;
-  const int colonIndex = message.indexOf(':', keyIndex + keyToken.length());
-  if (colonIndex < 0) return false;
-
-  int valueIndex = colonIndex + 1;
-  while (valueIndex < static_cast<int>(message.length()) && message[valueIndex] == ' ') ++valueIndex;
-  if (valueIndex >= static_cast<int>(message.length()) || !isDigit(message[valueIndex])) return false;
-
-  unsigned long parsed = 0;
-  while (valueIndex < static_cast<int>(message.length()) && isDigit(message[valueIndex])) {
-    parsed = parsed * 10 + static_cast<unsigned long>(message[valueIndex] - '0');
-    if (parsed > 100000UL) return false;
-    ++valueIndex;
-  }
-  value = static_cast<uint32_t>(parsed);
-  return true;
-}
-
-bool readJsonString(const String& message, const char* key, String& value) {
-  const String keyToken = String("\"") + key + "\"";
-  const int keyIndex = message.indexOf(keyToken);
-  if (keyIndex < 0) return false;
-  const int colonIndex = message.indexOf(':', keyIndex + keyToken.length());
-  if (colonIndex < 0) return false;
-
-  int valueIndex = colonIndex + 1;
-  while (valueIndex < static_cast<int>(message.length()) && message[valueIndex] == ' ') ++valueIndex;
-  if (valueIndex >= static_cast<int>(message.length()) || message[valueIndex] != '\"') return false;
-  ++valueIndex;
-
-  String parsed;
-  while (valueIndex < static_cast<int>(message.length())) {
-    const char c = message[valueIndex];
-    if (c == '\"') {
-      value = parsed;
-      return true;
-    }
-    if (c != '\\') {
-      parsed += c;
-      ++valueIndex;
-      continue;
-    }
-
-    ++valueIndex;
-    if (valueIndex >= static_cast<int>(message.length())) return false;
-    const char escaped = message[valueIndex];
-    switch (escaped) {
-      case '\"': parsed += '\"'; break;
-      case '\\': parsed += '\\'; break;
-      case '/': parsed += '/'; break;
-      case 'b': parsed += '\b'; break;
-      case 'f': parsed += '\f'; break;
-      case 'n': parsed += '\n'; break;
-      case 'r': parsed += '\r'; break;
-      case 't': parsed += '\t'; break;
-      case 'u': {
-        uint32_t codePoint = 0;
-        if (!readJsonHex4(message, valueIndex + 1, codePoint)) return false;
-        appendUtf8(parsed, codePoint);
-        valueIndex += 4;
-        break;
-      }
-      default:
-        return false;
-    }
-    ++valueIndex;
-  }
-  return false;
-}
 
 void sendTagScanResult(const RfidTimedScanResult& result) {
   const uint16_t subjectId = activeTagScanSubjectId;
@@ -250,12 +60,8 @@ void sendTagScanResult(const RfidTimedScanResult& result) {
 
   String response = "{\"type\":\"tagScanResult\",\"subjectId\":" + String(subjectId);
   if (result.tags.size() == 1) {
-    candidateTagSubjectId = subjectId;
-    candidateRfidTag = result.tags[0];
-    response += ",\"success\":true,\"rfidTag\":\"" + candidateRfidTag + "\"}";
+    response += ",\"success\":true,\"rfidTag\":\"" + result.tags[0] + "\"}";
   } else {
-    candidateTagSubjectId = 0;
-    candidateRfidTag = "";
     response += ",\"success\":false,\"tagCount\":" + String(result.tags.size()) + "}";
   }
   webSocket.sendTXT(response);
@@ -291,16 +97,58 @@ void sendNewTags() {
   }
 }
 
+bool readJsonUInt(const String& message, const char* key, uint32_t& value) {
+  const String keyToken = String("\"") + key + "\"";
+  const int keyIndex = message.indexOf(keyToken);
+  if (keyIndex < 0) return false;
+  const int colonIndex = message.indexOf(':', keyIndex + keyToken.length());
+  if (colonIndex < 0) return false;
+
+  int valueIndex = colonIndex + 1;
+  while (valueIndex < static_cast<int>(message.length()) && message[valueIndex] == ' ') ++valueIndex;
+  if (valueIndex >= static_cast<int>(message.length()) || !isDigit(message[valueIndex])) return false;
+
+  unsigned long parsed = 0;
+  while (valueIndex < static_cast<int>(message.length()) && isDigit(message[valueIndex])) {
+    parsed = parsed * 10 + static_cast<unsigned long>(message[valueIndex] - '0');
+    if (parsed > 100000UL) return false;
+    ++valueIndex;
+  }
+  value = static_cast<uint32_t>(parsed);
+  return true;
+}
+
+bool readSubjectId(const String& message, uint16_t& subjectId) {
+  uint32_t parsed = 0;
+  if (!readJsonUInt(message, "subjectId", parsed) || parsed == 0 || parsed > 65535UL) {
+    return false;
+  }
+  subjectId = static_cast<uint16_t>(parsed);
+  return true;
+}
+
+bool readScanDurationSeconds(const String& message, uint8_t& seconds) {
+  seconds = DEFAULT_SCAN_DURATION_SECONDS;
+  if (message.indexOf("\"seconds\"") < 0) {
+    // Совместимость со старым сервером: используем значение по умолчанию.
+    return true;
+  }
+
+  uint32_t parsed = 0;
+  if (!readJsonUInt(message, "seconds", parsed)
+      || parsed < MIN_SCAN_DURATION_SECONDS
+      || parsed > MAX_SCAN_DURATION_SECONDS) {
+    return false;
+  }
+  seconds = static_cast<uint8_t>(parsed);
+  return true;
+}
+
 void onWebSocketEvent(WStype_t eventType, uint8_t* payload, size_t length) {
   switch (eventType) {
     case WStype_CONNECTED:
       Serial.printf("[WS] Connected to %s:%u\n", API_HOST, API_PORT);
       webSocket.sendTXT("{\"type\":\"deviceConnected\"}");
-      sendTagMappings();
-      sendDeviceClass();
-      sendDeviceName();
-      sendScanDuration();
-      Serial.println("[WS] RFID subject mappings and device settings sent to API.");
       break;
 
     case WStype_DISCONNECTED:
@@ -318,7 +166,11 @@ void onWebSocketEvent(WStype_t eventType, uint8_t* payload, size_t length) {
         Serial.printf("[WS] Scan request received: %s\n", message.c_str());
         webSocket.sendTXT("{\"type\":\"scanReceived\"}");
       } else if (message.indexOf("\"type\":\"scanSchedule\"") >= 0) {
-        const uint8_t scanDurationSeconds = deviceSettingsScanDurationSeconds();
+        uint8_t scanDurationSeconds = DEFAULT_SCAN_DURATION_SECONDS;
+        if (!readScanDurationSeconds(message, scanDurationSeconds)) {
+          webSocket.sendTXT("{\"type\":\"scheduleScanResult\",\"success\":false,\"message\":\"Некорректная длительность сканирования.\"}");
+          break;
+        }
         const uint32_t scanDurationMs = static_cast<uint32_t>(scanDurationSeconds) * 1000UL;
         if (!rfidScannerStartTimedScan(scanDurationMs)) {
           webSocket.sendTXT("{\"type\":\"scheduleScanResult\",\"success\":false,\"message\":\"Сканирование уже выполняется.\"}");
@@ -336,102 +188,22 @@ void onWebSocketEvent(WStype_t eventType, uint8_t* payload, size_t length) {
         webSocket.sendTXT("{\"type\":\"wifiResetStarted\"}");
         wifiProvisioningRequestSetup();
         Serial.println("[WS] Wi-Fi reset requested by the user.");
-      } else if (message.indexOf("\"type\":\"setClass\"") >= 0) {
-        String className;
-        const bool parsed = readJsonString(message, "className", className);
-        if (!parsed || !deviceSettingsIsValidClass(className)) {
-          webSocket.sendTXT("{\"type\":\"deviceClassUpdateFailed\",\"message\":\"Выберите класс 8А, 8Б или 8В.\"}");
-          break;
-        }
-        if (!deviceSettingsSetClass(className)) {
-          webSocket.sendTXT("{\"type\":\"deviceClassUpdateFailed\",\"message\":\"Не удалось сохранить класс в памяти устройства.\"}");
-          break;
-        }
-        sendDeviceClass(true);
-        Serial.printf("[WS] School class saved on device: %s\n", className.length() ? className.c_str() : "not set");
-      } else if (message.indexOf("\"type\":\"setDeviceName\"") >= 0) {
-        String name;
-        const bool parsed = readJsonString(message, "name", name);
-        name.trim();
-        if (!parsed || !deviceSettingsIsValidName(name)) {
-          webSocket.sendTXT("{\"type\":\"deviceNameUpdateFailed\",\"message\":\"Проверьте имя устройства: до 40 символов, без переносов строк.\"}");
-          break;
-        }
-        if (!deviceSettingsSetName(name)) {
-          webSocket.sendTXT("{\"type\":\"deviceNameUpdateFailed\",\"message\":\"Не удалось сохранить имя в памяти устройства.\"}");
-          break;
-        }
-        sendDeviceName(true);
-        Serial.printf("[WS] Device name saved: %s\n", name.length() ? name.c_str() : "not set");
-      } else if (message.indexOf("\"type\":\"setScanDuration\"") >= 0) {
-        uint32_t seconds = 0;
-        if (!readJsonUInt(message, "seconds", seconds)
-            || seconds > 255
-            || !deviceSettingsIsValidScanDuration(static_cast<uint8_t>(seconds))) {
-          webSocket.sendTXT("{\"type\":\"scanDurationUpdateFailed\",\"message\":\"Выберите длительность сканирования от 3 до 20 секунд.\"}");
-          break;
-        }
-        if (!deviceSettingsSetScanDurationSeconds(static_cast<uint8_t>(seconds))) {
-          webSocket.sendTXT("{\"type\":\"scanDurationUpdateFailed\",\"message\":\"Не удалось сохранить длительность сканирования в памяти устройства.\"}");
-          break;
-        }
-        sendScanDuration(true);
-        Serial.printf("[WS] Scan duration saved on device: %lu s\n",
-                      static_cast<unsigned long>(seconds));
-      } else if (message.indexOf("\"type\":\"deleteTagMapping\"") >= 0) {
-        uint16_t subjectId = 0;
-        if (!readSubjectId(message, subjectId)) {
-          webSocket.sendTXT("{\"type\":\"tagMappingDeleted\",\"success\":false,\"message\":\"Invalid subjectId\"}");
-          break;
-        }
-
-        const bool removed = rfidMappingRemove(subjectId);
-        String response = "{\"type\":\"tagMappingDeleted\",\"subjectId\":" + String(subjectId) +
-            ",\"success\":" + String(removed ? "true" : "false") + "}";
-        webSocket.sendTXT(response);
-        sendTagMappings();
-        Serial.printf("[WS] RFID mapping delete for subject %u: %s\n", subjectId, removed ? "removed" : "not found");
       } else if (message.indexOf("\"type\":\"scanTag\"") >= 0) {
         uint16_t subjectId = 0;
         if (!readSubjectId(message, subjectId)) {
           webSocket.sendTXT("{\"type\":\"tagScanResult\",\"success\":false,\"tagCount\":0,\"message\":\"Предмет не выбран.\"}");
           break;
         }
-        if (!rfidScannerStartTimedScan(2000)) {
+        if (!rfidScannerStartTimedScan(TAG_SCAN_DURATION_MS)) {
           String response = "{\"type\":\"tagScanResult\",\"subjectId\":" + String(subjectId) +
               ",\"success\":false,\"tagCount\":0,\"message\":\"Сканирование уже выполняется.\"}";
           webSocket.sendTXT(response);
           break;
         }
-        candidateTagSubjectId = 0;
-        candidateRfidTag = "";
         activeScheduleScan = false;
         activeTagScanSubjectId = subjectId;
-        Serial.printf("[WS] Starting a 2-second RFID scan for subject %u.\n", subjectId);
-      } else if (message.indexOf("\"type\":\"confirmTagMapping\"") >= 0) {
-        uint16_t subjectId = 0;
-        String rfidTag;
-        const bool parsed = readSubjectId(message, subjectId) && readJsonString(message, "rfidTag", rfidTag);
-        const bool isCandidate = parsed && subjectId == candidateTagSubjectId && rfidTag == candidateRfidTag;
-        const uint16_t existingSubjectId = isCandidate ? rfidMappingSubjectIdForTag(rfidTag) : 0;
-        const bool alreadyBound = existingSubjectId != 0 && existingSubjectId != subjectId;
-        const bool saved = isCandidate && !alreadyBound && rfidMappingSave(subjectId, rfidTag);
-        if (saved) {
-          candidateTagSubjectId = 0;
-          candidateRfidTag = "";
-        } else if (alreadyBound) {
-          candidateTagSubjectId = 0;
-          candidateRfidTag = "";
-        }
-        String response = "{\"type\":\"tagMappingSaved\",\"subjectId\":" + String(subjectId) +
-            ",\"success\":" + String(saved ? "true" : "false");
-        if (alreadyBound) {
-          response += ",\"reason\":\"tagAlreadyBound\",\"existingSubjectId\":" + String(existingSubjectId);
-        }
-        response += "}";
-        webSocket.sendTXT(response);
-        if (saved) sendTagMappings();
-        Serial.printf("[WS] RFID mapping save for subject %u: %s\n", subjectId, saved ? "saved" : "rejected");
+        Serial.printf("[WS] Starting a %lu ms RFID scan for subject %u.\n",
+                      static_cast<unsigned long>(TAG_SCAN_DURATION_MS), subjectId);
       } else {
         Serial.printf("[WS] Message received: %s\n", message.c_str());
       }
